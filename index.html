@@ -108,6 +108,8 @@ tbody tr{transition:background .15s}tbody tr:hover{background:rgba(148,163,184,.
 th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:left}
 tr:last-child td{border-bottom:0}
 td.name{font-weight:650}
+.sttime{display:block;font-size:11.5px;font-weight:500;color:var(--muted);margin-top:4px;white-space:nowrap;letter-spacing:0}
+.sttime.bad{color:var(--red)}
 .st{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;letter-spacing:.05em;padding:3px 10px;border-radius:999px;background:rgba(139,151,168,.12)}
 .st.ok{color:var(--ok);background:rgba(52,211,153,.12)}.st.bad{color:var(--red);background:rgba(248,113,113,.12)}
 .st.warn{color:var(--warn);background:rgba(251,191,36,.12)}.st.idle{color:var(--muted)}
@@ -448,7 +450,22 @@ function recordAge(f){
 }
 function ago(s){ if (s == null) return '—'; s = Math.max(0, s); if (s < 60) return Math.round(s)+' s ago'; if (s < 3600) return Math.round(s/60)+' min ago'; if (s < 172800) return Math.round(s/3600)+' h ago'; return Math.round(s/86400)+' d ago'; }
 function uptimeText(s){ const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60); return (d ? d+'d ' : '') + (d||h ? h+'h ' : '') + m+'m'; }
-function clockTime(t){ return t > 1.7e9 ? new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) : ''; }
+// All times on the dashboard are New York time (ET), whatever the viewer's own time zone.
+const TZ = 'America/New_York';
+// Clock time of an alert-log record, e.g. "11:56:02 AM ET" (adds the date if not today).
+function recClock(f){
+  if (!f) return '';
+  const t = Number(f[2]);
+  let d = null;
+  if (t > 1.7e9) d = new Date(t * 1000);
+  else { const a = recordAge(f); if (a != null) d = new Date(Date.now() - a * 1000); }
+  if (!d) return '';
+  const time = d.toLocaleTimeString('en-US', {timeZone: TZ, hour:'numeric', minute:'2-digit', second:'2-digit'}) + ' ET';
+  const day = x => x.toLocaleDateString('en-US', {timeZone: TZ});
+  return day(d) === day(new Date()) ? time
+       : time + ', ' + d.toLocaleDateString('en-US', {timeZone: TZ, month:'short', day:'numeric'});
+}
+function clockTime(t){ return t > 1.7e9 ? new Date(t*1000).toLocaleTimeString('en-US', {timeZone: TZ, hour:'2-digit',minute:'2-digit',second:'2-digit'}) : ''; }
 
 // Charging: the receiver only lets its % climb while it is charging, so a rise means
 // "on the charger". Show the bolt for 3 minutes after the last rise (the % moves at most
@@ -509,7 +526,10 @@ function renderHealth(online){
       h1 = `${n} receiver${n === 1 ? '' : 's'} online`;
       const notes = [];
       if (off.length) notes.push('Offline: ' + off.map(r => r.name).join(', '));
-      if (missed.length) notes.push('Missed last alert: ' + missed.map(r => r.name).join(', '));
+      if (missed.length) {
+        const recs = logStats().recs, when = recs.length ? recClock(recs[recs.length-1]) : '';
+        notes.push('Missed last alert' + (when ? ' (' + when + ')' : '') + ': ' + missed.map(r => r.name).join(', '));
+      }
       cls = notes.length ? 'warn' : 'ok';
       h2 = notes.join(' · ');
     }
@@ -544,7 +564,8 @@ function render(){
   if (recs.length) {
     const f = recs[recs.length-1], acks = f.slice(6).filter(x => x !== '').length;
     $('la').innerHTML = acks || conn.length ? `#${esc(f[1])} · ${acks}/${Math.max(upCount, acks)} ACK` : `#${esc(f[1])} · no ACK`;
-    $('la_d').textContent = `${ago(recordAge(f))}`;
+    const when = recClock(f);
+    $('la_d').textContent = (when ? when + ' · ' : '') + ago(recordAge(f));
   } else { $('la').textContent = '—'; $('la_d').textContent = ''; }
   // Notification latency
   $('nl').innerHTML = L.slowestMedian != null ? `${ms(L.slowestMedian)} <span class="muted" style="font-size:15px">ms</span>` : '—';
@@ -560,12 +581,20 @@ function render(){
                   .sort((a, b) => rank(rx[a]) - rank(rx[b]) || a - b);
   $('rows').innerHTML = order.map(i => { const r = rx[i];
     const n = r.acked > 0;
-    const status = r.waiting ? ['WAITING','warn'] : r.success ? ['ACK','ok'] : r.sent > 0 && r.acked > 0 ? ['NO ACK','bad'] : ['ONLINE','ok'];
+    const status = r.waiting ? ['WAITING','warn'] : r.success ? ['ACK','ok'] : r.sent > 0 ? ['NO ACK','bad'] : ['ONLINE','ok'];
     const dlv = r.sent ? r.delivery : null;
+    // Time under the status: when the last alert was received, or when it was missed
+    const lastAck = (L.per[i] || {}).lastAck, lastRec = recs.length ? recs[recs.length-1] : null;
+    let when = '';
+    if (!r.waiting && r.success && lastAck)
+      when = `<span class="sttime">Received ${recClock(lastAck)}</span>`;
+    else if (!r.waiting && r.sent > 0 && !r.success && lastRec)
+      when = `<span class="sttime bad">Missed ${recClock(lastRec)}</span>`
+           + (lastAck ? `<span class="sttime">Last received ${recClock(lastAck)}</span>` : '');
     return `<tr>
       <td class="name">${esc(r.name)}<span class="macsub num">${esc(shortMac(r.mac))}</span></td>
       <td class="num muted mac">${esc(shortMac(r.mac))}</td>
-      <td class="stc"><span class="st ${status[1]}"><span class="dot ${status[1]}" style="margin:0;box-shadow:none;width:6px;height:6px"></span>${status[0]}</span></td>
+      <td class="stc"><span class="st ${status[1]}"><span class="dot ${status[1]}" style="margin:0;box-shadow:none;width:6px;height:6px"></span>${status[0]}</span>${when}</td>
       <td class="num batt">${battCell(r.battery, isCharging(r))}</td>
       <td class="num" data-label="Last RTT">${n ? ms(r.last,2) : '—'}</td><td class="num" data-label="Avg RTT">${n ? ms(r.avg) : '—'}</td>
       <td class="num" data-label="Delivery">${dlv == null ? '—' : dlv.toFixed(1) + '%'}<span class="bar"><i style="width:${dlv||0}%;background:${dlv>=95?'var(--ok)':dlv>=80?'var(--warn)':'var(--red)'}"></i></span></td>
