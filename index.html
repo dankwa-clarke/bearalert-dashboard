@@ -239,7 +239,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:32px;paddi
   <div class="tablewrap">
     <table>
       <thead><tr>
-        <th>Receiver</th><th>Address</th><th>Status</th><th><svg class="batticon" viewBox="0 0 28 14" width="26" height="13" role="img" aria-label="Battery"><title>Battery</title><rect x="1" y="1" width="23" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="25" y="4.5" width="2.2" height="5" rx="1" fill="currentColor"/></svg></th>
+        <th>Receiver</th><th>Address</th><th>Status</th><th>Battery</th>
         <th>Last RTT</th><th>Avg RTT</th><th>Delivery</th><th>Sent / ACK</th>
       </tr></thead>
       <tbody id="rows"><tr><td colspan="8" class="muted" style="text-align:center;padding:28px">Waiting for data from the transmitter…</td></tr></tbody>
@@ -468,16 +468,15 @@ function trackCharging(){
 }
 const isCharging = r => { const t = battTrack[r.mac]; return !!t && t.riseAt > 0 && Date.now() - t.riseAt < CHARGE_HOLD_MS; };
 
-// Battery: receivers will report r.battery (0–100 %). Until they do, show "—".
+// Battery: receivers report r.battery (0–100 %). Boards that don't measure it
+// (power-bank receivers) report nothing: show them as a full battery, 100%.
 function battCell(b, charging){
-  if (b == null || isNaN(b))                                      // not measured yet: empty outline
-    return `<span class="battval" title="Battery not measured"><svg viewBox="0 0 28 14" width="26" height="13" aria-hidden="true">`
-         + `<rect x="1" y="1" width="23" height="12" rx="2.5" fill="none" stroke="var(--muted)" stroke-width="1.6"/>`
-         + `<rect x="25" y="4.5" width="2.2" height="5" rx="1" fill="var(--muted)"/></svg><span class="muted">—</span></span>`;
+  const measured = !(b == null || isNaN(b));
+  if (!measured) { b = 100; charging = false; }
   const pct = Math.max(0, Math.min(100, Math.round(b)));
   const col = pct >= 30 ? 'var(--ok)' : pct >= 15 ? 'var(--warn)' : 'var(--red)';
   const w = Math.max(1.5, 19 * pct / 100);                       // fill inside the battery outline
-  return `<span class="battval"><svg viewBox="0 0 28 14" width="26" height="13" aria-hidden="true">`
+  return `<span class="battval"${measured ? '' : ' title="Power bank (battery not measured)"'}><svg viewBox="0 0 28 14" width="26" height="13" aria-hidden="true">`
        + `<rect x="1" y="1" width="23" height="12" rx="2.5" fill="none" stroke="var(--muted)" stroke-width="1.6"/>`
        + `<rect x="25" y="4.5" width="2.2" height="5" rx="1" fill="var(--muted)"/>`
        + `<rect x="3" y="3" width="${w.toFixed(1)}" height="8" rx="1.2" fill="${col}"/>`
